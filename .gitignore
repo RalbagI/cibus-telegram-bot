@@ -3,3 +3,9 @@ node_modules/
 *.sqlite*
 *.key
 coverage/
+*.pem
+*.p12
+*.pfx
+*.token
+*.secret
+*_credentials.json

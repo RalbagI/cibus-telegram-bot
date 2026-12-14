@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Idan Ralbag and contributors
+// Adapted and modified from RalbagI/hilan-telegram-bot, revision 74f71d8.
+// See NOTICE for the exact source and attribution.
 import { mkdirSync, readFileSync, writeFileSync, chmodSync, existsSync, lstatSync } from 'node:fs';
 import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';

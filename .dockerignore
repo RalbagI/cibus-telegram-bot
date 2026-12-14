@@ -5,3 +5,9 @@
 node_modules
 test
 docs
+*.pem
+*.p12
+*.pfx
+*.token
+*.secret
+*_credentials.json

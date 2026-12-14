@@ -1,7 +1,16 @@
 Cibus Telegram Bot
 Copyright 2026 Idan Ralbag and contributors
 
-The encrypted state module is adapted from RalbagI/hilan-telegram-bot
-under Apache License 2.0. Cubit, maintained by t0mer and contributors,
-is an optional local service reached through its documented API;
-no Cubit source or binary is distributed with this project.
+src/store.mjs incorporates the encrypted state module from
+RalbagI/hilan-telegram-bot, revision 74f71d85785cd2d85ba19202ae9086bd5e46660b,
+Copyright 2026 Idan Ralbag and contributors, under the Apache License 2.0.
+It has been modified in this project, including the state-key recovery checks.
+Source: https://github.com/RalbagI/hilan-telegram-bot/blob/74f71d85785cd2d85ba19202ae9086bd5e46660b/src/store.mjs
+
+Cubit, maintained by t0mer and contributors, is a separately installed
+local service reached through its documented API; no Cubit source or binary is
+distributed with this project. https://github.com/t0mer/cubit
+
+Cibus, Pluxee, and Telegram are names of third-party services. Their marks are
+not licensed by this repository’s license. This project is independent and
+does not claim endorsement or integration approval from those services.

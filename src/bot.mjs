@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { DEFAULT_DAILY_CAP, MONTH_CHECK_FROM, monthEndPlan } from './month-end.mjs';
 const TZ = 'Asia/Jerusalem';
 const local = new Intl.DateTimeFormat('en-CA', {
   timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -10,7 +11,9 @@ const display = new Intl.DateTimeFormat('he-IL', {
 const help = [
   'סיבוס | פקודות', '/balance · יתרה עדכנית', '/status · מצב חיבור',
   '/low 50 · התראה מתחת ל־50 ₪', '/low off · כיבוי התראת יתרה',
-  '/daily 12:00 · יתרה יומית, שעון ישראל', '/daily off · כיבוי התזכורת היומית'
+  '/daily 12:00 · יתרה יומית, שעון ישראל', '/daily off · כיבוי התזכורת היומית',
+  '/monthend on · מתי להתחיל לנצל יתרה לשוברים (100 ₪ ביום)',
+  '/monthend 75 · תקרה אישית אחרת; /monthend off · כיבוי'
 ].join('\n');
 export function localTime(ms) {
   const {year, month, day, hour, minute} = Object.fromEntries(
@@ -32,6 +35,14 @@ const sender = m => {
   return from.id;
 };
 const balanceText = b => 'יתרת סיבוס: ' + shekels(b.agorot) + ' · נבדקה ב־' + display.format(b.checked);
+const monthEndText = (plan, cap) => [
+  'סוף החודש מתקרב: כדאי להתחיל לקנות שוברים היום.',
+  'בתקרה של ' + shekels(cap) + ' ביום נדרשים ' + plan.daysNeeded +
+    ' ימי קנייה. נשארו ' + plan.daysLeft + ' ימים כולל היום.',
+  plan.unspentAtCap ? 'גם בניצול התקרה בכל יום, כ־' + shekels(plan.unspentAtCap) +
+    ' צפויים להישאר.' : '',
+  'החישוב מניח שזו יתרה חודשית זמינה ושמלוא התקרה פנויה בכל יום. הרכישה נעשית ידנית בסיבוס.'
+].filter(Boolean).join('\n');
 const failure = e => ({
   'sign-in': 'החיבור לסיבוס לא פעיל. משלימים התחברות מקומית בצד של Cubit, לא בטלגרם.',
   token: 'Cubit לא קיבל את מפתח השירות. בדוק את ההגדרות המקומיות.',
@@ -88,6 +99,18 @@ export class Bot {
       return this.telegram.send(who, limit === null ? 'התראת היתרה כובתה.' :
         'תישלח התראה כשהיתרה תהיה מתחת ל־' + shekels(limit) + '.');
     }
+    if (command === '/monthend') {
+      const cap = arg === 'off' ? null : arg === 'on' ? DEFAULT_DAILY_CAP : amount(arg);
+      if (cap === undefined) return this.telegram.send(who, 'דוגמה: /monthend on, /monthend 100 או /monthend off');
+      this.store.tx(() => {
+        const current = this.store.get('settings') ?? {};
+        this.store.set('settings', {...current, monthCap: cap});
+        if (current.monthCap !== cap) this.store.set('alerts', {...this.store.get('alerts'), monthCheckDate: null});
+      });
+      return this.telegram.send(who, cap === null ? 'התראת סוף החודש כובתה.' :
+        'התראת סוף החודש פעילה לפי תקרה של ' + shekels(cap) +
+        ' ביום. החישוב מתאים אם היתרה שמוצגת ב־Cubit היא יתרת החודש הזמינה לשוברים; אין רכישה אוטומטית.');
+    }
     if (command === '/daily') {
       const daily = arg === 'off' ? null : arg;
       if (daily && !/^(?:0[6-9]|1\d|2[0-2]):[0-5]\d$/.test(daily)) {
@@ -105,8 +128,11 @@ export class Bot {
     const settings = this.store.get('settings') ?? {};
     const state = this.store.get('alerts') ?? {};
     const dailyDue = Boolean(settings.daily && slot.time >= settings.daily && state.dailyDate !== slot.date);
-    if (settings.limit == null && !dailyDue) return;
-    const gap = dailyDue ? 60000 : 15 * 60000;
+    const month = slot.date.slice(0, 7);
+    const monthDue = Boolean(settings.monthCap && slot.time >= MONTH_CHECK_FROM &&
+      state.monthNotified !== month && state.monthCheckDate !== slot.date);
+    if (settings.limit == null && !dailyDue && !monthDue) return;
+    const gap = dailyDue || monthDue ? 60000 : 15 * 60000;
     if ((state.retryAt ?? 0) > now ||
         (state.checkDate === slot.date && (state.attemptAt ?? -Infinity) + gap > now)) return;
     this.store.set('alerts', {...state, attemptAt: now, checkDate: slot.date});
@@ -115,7 +141,8 @@ export class Bot {
     catch (e) {
       const failures = Math.min(4, (state.failures ?? 0) + 1);
       const waitMinutes = e?.kind === 'sign-in' || e?.kind === 'token' ? 15 : [2, 4, 8, 15][failures - 1];
-      const notify = e?.kind === 'sign-in' && !state.signInNotified;
+      const notify = e?.kind === 'sign-in' && !state.signInNotified &&
+        Boolean(settings.limit != null || settings.daily);
       this.store.set('alerts', {...this.store.get('alerts'), failures,
         retryAt: Math.max(now + waitMinutes * 60000, e?.retryAt ?? 0),
         signInNotified: Boolean(state.signInNotified || notify)});
@@ -124,11 +151,18 @@ export class Bot {
     }
     const below = settings.limit == null ? null : balance.agorot < settings.limit;
     const lowDue = below === true && state.below !== true;
-    // Record the delivery reservation before the send. Ambiguous sends never repeat.
+    const plan = monthDue && monthEndPlan(slot.date, balance.agorot, settings.monthCap);
+    // Record delivery before the send. An ambiguous send must not repeat after a restart.
     this.store.set('alerts', {...this.store.get('alerts'), below, signInNotified: false, failures: 0, retryAt: 0,
-      dailyDate: dailyDue ? slot.date : state.dailyDate ?? null});
-    if (lowDue || dailyDue) {
-      await this.telegram.send(cfg.owner, (lowDue ? 'יתרת סיבוס נמוכה מהסף שקבעת.\n' : '') + balanceText(balance));
+      dailyDate: dailyDue ? slot.date : state.dailyDate ?? null,
+      monthCheckDate: plan ? slot.date : state.monthCheckDate ?? null,
+      monthNotified: plan?.due ? month : state.monthNotified ?? null});
+    if (lowDue || dailyDue || plan?.due) {
+      await this.telegram.send(cfg.owner, [
+        lowDue ? 'יתרת סיבוס נמוכה מהסף שקבעת.' : '',
+        balanceText(balance),
+        plan?.due ? monthEndText(plan, settings.monthCap) : ''
+      ].filter(Boolean).join('\n'));
     }
   }
 }

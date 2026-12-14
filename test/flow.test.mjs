@@ -278,3 +278,88 @@ test('Telegram long poll accepts a shutdown abort signal', async () => {
   stop.abort();
   await assert.rejects(pending, /Telegram request failed/);
 });
+
+test('month-end mode uses a quiet daily check and warns at the user’s real start threshold', async t => {
+  const f = fixture(t, {}, Date.parse('2026-12-26T07:59:00Z'));
+  f.balance(45000);
+  await f.bot.scheduled();
+  assert.equal(f.reads(), 0);
+  await f.bot.update(msg('/monthend on'));
+  await f.bot.scheduled();
+  assert.equal(f.reads(), 0);
+  f.move(1); await f.bot.scheduled();
+  assert.equal(f.reads(), 1);
+  assert.equal(f.sent.length, 1); // Configuration reply, no premature warning.
+  f.move(60); await f.reopen().scheduled();
+  assert.equal(f.reads(), 1);
+  f.move(1380); await f.bot.scheduled();
+  assert.equal(f.reads(), 2);
+  assert.equal(f.sent.length, 2);
+  assert.match(f.sent.at(-1).text, /נדרשים 5 ימי קנייה/);
+  assert.match(f.sent.at(-1).text, /נשארו 5 ימים כולל היום/);
+  assert.match(f.sent.at(-1).text, /₪100\.00/);
+  f.move(1440); await f.reopen().scheduled();
+  assert.equal(f.reads(), 2);
+  assert.equal(f.sent.length, 2);
+});
+
+test('month-end alerts can fire again in a new Jerusalem month, not twice in one month', async t => {
+  const f = fixture(t, {}, Date.parse('2026-12-31T08:00:00Z'));
+  f.balance(20000);
+  await f.bot.update(msg('/monthend on')); await f.bot.scheduled();
+  assert.match(f.sent.at(-1).text, /₪100\.00 צפויים להישאר/);
+  f.move(1440); await f.reopen().scheduled();
+  assert.equal(f.sent.filter(m => /כדאי להתחיל/.test(m.text)).length, 1);
+  f.move(30 * 1440); await f.reopen().scheduled();
+  assert.equal(f.sent.filter(m => /כדאי להתחיל/.test(m.text)).length, 2);
+});
+
+test('unknown month-end delivery is not retried after a restart', async t => {
+  const f = fixture(t, {}, Date.parse('2026-12-31T08:00:00Z'));
+  f.balance(10000);
+  await f.bot.update(msg('/monthend on'));
+  f.lose();
+  await assert.rejects(f.bot.scheduled());
+  f.move(15); await f.reopen().scheduled();
+  assert.equal(f.sent.filter(m => /כדאי להתחיל/.test(m.text)).length, 1);
+  assert.equal(f.reads(), 1);
+});
+
+test('month-end-only mode stays silent on failed balance reads and retries with backoff', async t => {
+  const f = fixture(t, {}, Date.parse('2026-12-31T08:00:00Z'));
+  await f.bot.update(msg('/monthend 75'));
+  f.fail(503); await f.bot.scheduled();
+  f.move(1); await f.bot.scheduled();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.sent.length, 1);
+  f.move(14); f.fail(null); f.balance(7500); await f.bot.scheduled();
+  assert.equal(f.requests.length, 2);
+  assert.match(f.sent.at(-1).text, /₪75\.00/);
+});
+
+test('month-end notice joins a daily summary, and turning it off stops its source reads', async t => {
+  const f = fixture(t, {}, Date.parse('2026-12-31T10:00:00Z'));
+  f.balance(8000);
+  await f.bot.update(msg('/monthend on'));
+  await f.bot.update(msg('/daily 12:00'));
+  await f.bot.scheduled();
+  assert.equal(f.reads(), 1);
+  assert.equal(f.sent.length, 3);
+  assert.match(f.sent.at(-1).text, /יתרת סיבוס: ₪80\.00/);
+  assert.match(f.sent.at(-1).text, /כדאי להתחיל/);
+  await f.bot.update(msg('/daily off'));
+  await f.bot.update(msg('/monthend off'));
+  f.move(1440); await f.bot.scheduled();
+  assert.equal(f.reads(), 1);
+});
+
+test('month-end starts against the Jerusalem day, not the server UTC day', async t => {
+  // In summer 06:15 UTC is 09:15 in Israel, so the 10:00 check is not due.
+  const f = fixture(t, {}, Date.parse('2027-07-31T06:15:00Z'));
+  f.balance(10000); await f.bot.update(msg('/monthend on'));
+  await f.bot.scheduled();
+  assert.equal(f.reads(), 0);
+  f.move(45); await f.bot.scheduled();
+  assert.equal(f.reads(), 1);
+  assert.match(f.sent.at(-1).text, /כולל היום/);
+});

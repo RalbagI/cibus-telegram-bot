@@ -1,0 +1,7 @@
+Cibus Telegram Bot
+Copyright 2026 Idan Ralbag and contributors
+
+The encrypted state module is adapted from RalbagI/hilan-telegram-bot
+under Apache License 2.0. Cubit, maintained by t0mer and contributors,
+is an optional local service reached through its documented API;
+no Cubit source or binary is distributed with this project.

@@ -1,0 +1,16 @@
+name: cibus-telegram-bot
+services:
+  bot:
+    build: .
+    image: cibus-telegram-bot:0.1.0-dev
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - state:/state
+      - key:/keys
+volumes:
+  state:
+  key:

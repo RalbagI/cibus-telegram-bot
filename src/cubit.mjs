@@ -19,7 +19,7 @@ export function normalizeBase(raw) {
 export class Cubit {
   constructor(base, token, transport = fetch, now = Date.now) {
     this.base = normalizeBase(base);
-    if (!/^[!-~]{16,512}$/.test(token)) throw new SourceError('invalid-token');
+    if (typeof token !== 'string' || !/^[!-~]{16,512}$/.test(token)) throw new SourceError('invalid-token');
     Object.assign(this, { token, transport, now });
   }
   async read(path) {

@@ -10,7 +10,7 @@ flock_bin="$(command -v flock)"
 "$node_bin" -e 'if(+process.versions.node.split(".")[0]<24)process.exit(1)'
 command -v systemctl >/dev/null
 for prop in "$app" "$data" "$key" "$node_bin" "$flock_bin"; do
-  [[ "$prop" = /* && "$prop" != *%* && "$prop" != *\"* && "$prop" != *\\* && "$prop" != *$'\n'* ]] ||
+  [[ "$prop" = /* && "$prop" != *%* && "$prop" != *\"* && "$prop" != *\\* && "$prop" != *'$'* && "$prop" != *$'\r'* && "$prop" != *$'\n'* ]] ||
     { echo 'Unsupported install path' >&2; exit 1; }
 done
 mkdir -p "$data" "$HOME/.config/systemd/user"

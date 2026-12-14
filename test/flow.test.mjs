@@ -363,3 +363,31 @@ test('month-end starts against the Jerusalem day, not the server UTC day', async
   assert.equal(f.reads(), 1);
   assert.match(f.sent.at(-1).text, /כולל היום/);
 });
+
+test('manual commands and scheduled reads share a persistent Cubit rate limit', async t => {
+  const f = fixture(t);
+  f.store.set('settings', {limit: 20000});
+  let calls = 0;
+  f.bot.source.balance = async () => {
+    calls++;
+    if (calls === 1) throw new SourceError('rate-limited', baseTime + 15 * 60000);
+    return {agorot: 19000, checked: baseTime};
+  };
+  await f.bot.update(msg('/balance'));
+  f.move(1);
+  const bot = f.reopen();
+  await bot.update(msg('/balance'));
+  await bot.scheduled();
+  assert.equal(calls, 1);
+  assert.match(f.sent.at(-1).text, /ביקש להאט/);
+  f.move(14);
+  await bot.scheduled();
+  assert.equal(calls, 2);
+  assert.match(f.sent.at(-1).text, /נמוכה/);
+});
+
+test('Cubit refuses a missing or non-string API token before making any request', () => {
+  for (const value of [undefined, null, 1234567890123456]) {
+    assert.throws(() => new Cubit('http://127.0.0.1', value), {kind: 'invalid-token'});
+  }
+});

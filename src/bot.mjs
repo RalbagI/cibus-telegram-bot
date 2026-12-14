@@ -77,13 +77,18 @@ export class Bot {
     if (text === '/balance' || text === '/status') {
       const at = this.now();
       if ((this.store.get('lastManual') ?? -Infinity) + 5000 > at) return;
+      if ((this.store.get('sourceRetryAt') ?? 0) > at)
+        return this.telegram.send(who, failure({kind: 'rate-limited'}));
       this.store.set('lastManual', at);
       let reply;
       try {
         if (text === '/balance') reply = balanceText(await this.source.balance());
         else reply = (await this.source.status()) === 'AUTHENTICATED' ?
           'Cubit מדווח שהחיבור לסיבוס פעיל.' : failure({kind: 'sign-in'});
-      } catch (e) { reply = failure(e); }
+      } catch (e) {
+        if (e?.kind === 'rate-limited') this.honorRateLimit(e, at);
+        reply = failure(e);
+      }
       return this.telegram.send(who, reply);
     }
     const [command, arg, ...extra] = text.split(/\s+/);
@@ -121,6 +126,10 @@ export class Bot {
         'תזכורת יומית נקבעה ל־' + daily + ' לפי שעון ישראל.');
     }
   }
+  honorRateLimit(error, now) {
+    const until = Number.isFinite(error.retryAt) && error.retryAt > now ? error.retryAt : now + 60000;
+    this.store.set('sourceRetryAt', Math.max(this.store.get('sourceRetryAt') ?? 0, until));
+  }
   async scheduled() {
     const now = this.now(), slot = localTime(now);
     const cfg = this.store.get('config');
@@ -133,12 +142,13 @@ export class Bot {
       state.monthNotified !== month && state.monthCheckDate !== slot.date);
     if (settings.limit == null && !dailyDue && !monthDue) return;
     const gap = dailyDue || monthDue ? 60000 : 15 * 60000;
-    if ((state.retryAt ?? 0) > now ||
+    if ((this.store.get('sourceRetryAt') ?? 0) > now || (state.retryAt ?? 0) > now ||
         (state.checkDate === slot.date && (state.attemptAt ?? -Infinity) + gap > now)) return;
     this.store.set('alerts', {...state, attemptAt: now, checkDate: slot.date});
     let balance;
     try { balance = await this.source.balance(); }
     catch (e) {
+      if (e?.kind === 'rate-limited') this.honorRateLimit(e, now);
       const failures = Math.min(4, (state.failures ?? 0) + 1);
       const waitMinutes = e?.kind === 'sign-in' || e?.kind === 'token' ? 15 : [2, 4, 8, 15][failures - 1];
       const notify = e?.kind === 'sign-in' && !state.signInNotified &&

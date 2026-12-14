@@ -5,7 +5,7 @@ import path from 'node:path';
 import { Writable } from 'node:stream';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Store } from './store.mjs';
+import { StateKeyError, Store } from './store.mjs';
 import { Cubit, normalizeBase } from './cubit.mjs';
 import { Telegram } from './telegram.mjs';
 import { Bot } from './bot.mjs';
@@ -61,34 +61,42 @@ async function setup(store) {
 
 async function run(store, source, telegram) {
   const bot = new Bot(store, source, telegram);
-  let stopped = false, lastScheduled = 0, lastLog = 0;
-  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopped = true; });
-  while (!stopped) {
+  const stop = new AbortController();
+  const requestStop = () => stop.abort();
+  let lastScheduledMinute = -1, lastLog = 0;
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, requestStop);
+  while (!stop.signal.aborted) {
+    // Check at the first polling turn in each wall minute, not 60 seconds after
+    // the last long-poll completion. This avoids accumulating polling drift.
+    const minute = Math.floor(Date.now() / 60000);
+    if (minute !== lastScheduledMinute) {
+      lastScheduledMinute = minute;
+      await bot.scheduled().catch(() => {});
+    }
+    if (stop.signal.aborted) break;
     try {
       const cursor = store.get('cursor');
       const offset = cursor && Date.now() - cursor.received < 6 * 86400000 ? cursor.offset : 0;
       let next = offset;
-      const updates = await telegram.updates(offset);
+      const updates = await telegram.updates(offset, stop.signal);
       if (!Array.isArray(updates)) throw Error('Invalid update feed');
       for (const u of updates) {
-        if (stopped) break;
+        if (stop.signal.aborted) break;
         if (!Number.isSafeInteger(u.update_id) || u.update_id < next) continue;
         next = u.update_id + 1;
         store.set('cursor', {offset: next, received: Date.now()});
         await bot.update(u).catch(() => {}); // Delivery can be uncertain; never replay this command.
       }
     } catch {
+      if (stop.signal.aborted) break;
       if (Date.now() - lastLog > 60000) {
         console.error('Telegram polling unavailable; will retry.');
         lastLog = Date.now();
       }
-      await sleep(5000);
-    }
-    if (!stopped && Date.now() - lastScheduled >= 60000) {
-      lastScheduled = Date.now();
-      await bot.scheduled().catch(() => {});
+      await sleep(5000, undefined, {signal: stop.signal}).catch(() => {});
     }
   }
+  for (const signal of ['SIGINT', 'SIGTERM']) process.removeListener(signal, requestStop);
 }
 
 async function main() {
@@ -119,7 +127,8 @@ async function main() {
     throw Error('Unknown command');
   } finally { store.close(); }
 }
-main().catch(() => {
-  console.error('Command failed. Check the local setup, API token, account access and Telegram bot configuration.');
+main().catch(e => {
+  console.error(e instanceof StateKeyError ? e.message :
+    'Command failed. Check the local setup, API token, account access and Telegram bot configuration.');
   process.exitCode = 1;
 });

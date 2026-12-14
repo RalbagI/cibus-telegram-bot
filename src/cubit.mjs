@@ -2,7 +2,11 @@ const hosts = new Set(['127.0.0.1', '[::1]', 'cubit']);
 const routes = new Set(['/api/v1/balance', '/api/v1/auth/status']);
 const states = new Set(['IDLE', 'AWAITING_OTP', 'AUTHENTICATED']);
 export class SourceError extends Error {
-  constructor(kind) { super('Cubit: ' + kind); this.kind = kind; }
+  constructor(kind, retryAt) {
+    super('Cubit: ' + kind);
+    this.kind = kind;
+    this.retryAt = retryAt;
+  }
 }
 export function normalizeBase(raw) {
   const u = new URL(raw);
@@ -29,7 +33,14 @@ export class Cubit {
     } catch { throw new SourceError('unavailable'); }
     if ([401, 403].includes(response.status)) throw new SourceError('token');
     if (response.status === 503 && path.endsWith('/balance')) throw new SourceError('sign-in');
-    if (response.status === 429) throw new SourceError('rate-limited');
+    if (response.status === 429) {
+      const raw = response.headers.get('Retry-After')?.trim() ?? '';
+      const now = this.now();
+      const retryAt = /^\d{1,9}$/.test(raw) ? now + Number(raw) * 1000 :
+        /^[A-Za-z]{3}, .+ GMT$/.test(raw) ? Date.parse(raw) : NaN;
+      throw new SourceError('rate-limited', Number.isFinite(retryAt) && retryAt > now
+        ? Math.min(retryAt, now + 86400000) : undefined);
+    }
     if (!response.ok) throw new SourceError('unavailable');
     try {
       const reader = response.body.getReader(), chunks = [];

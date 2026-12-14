@@ -24,7 +24,9 @@ After=network-online.target
 WorkingDirectory="$app"
 Environment="CIBUS_BOT_DATA=$data"
 Environment="CIBUS_BOT_KEY=$key"
-ExecStart="$flock_bin" --nonblock "$data/run.lock" "$node_bin" "$app/src/cli.mjs" run
+Environment="CIBUS_BOT_NODE=$node_bin"
+Environment="CIBUS_BOT_FLOCK=$flock_bin"
+ExecStart=/bin/sh "$app/scripts/run-locked.sh" run
 Restart=on-failure
 RestartSec=10s
 UMask=0077

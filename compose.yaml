@@ -5,6 +5,7 @@ services:
     image: cibus-telegram-bot:0.1.0-dev
     network_mode: host
     init: true
+    stop_grace_period: 40s
     restart: unless-stopped
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

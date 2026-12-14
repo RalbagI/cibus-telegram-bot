@@ -219,3 +219,62 @@ test('state and credentials are encrypted at rest', t => {
   assert(!wal.includes(Buffer.from('synthetic secret not for storage in clear')));
   assert.equal(f.store.get('config').token, 'synthetic secret not for storage in clear');
 });
+test('a pending daily summary does not keep polling a signed-out session every minute', async t => {
+  const f = fixture(t);
+  await f.bot.update(msg('/daily 12:00'));
+  f.fail(503);
+  await f.bot.scheduled();
+  f.move(1); await f.reopen().scheduled();
+  f.move(13); await f.bot.scheduled();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.sent.filter(m => /לא פעיל/.test(m.text)).length, 1);
+  f.fail(null); f.move(1); await f.bot.scheduled();
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.sent.filter(m => /יתרת סיבוס:/.test(m.text)).length, 1);
+});
+
+test('retry delays grow on recurring failure and reset after the due summary succeeds', async t => {
+  const f = fixture(t);
+  await f.bot.update(msg('/daily 12:00'));
+  f.fail(502); await f.bot.scheduled();
+  f.move(1); await f.reopen().scheduled();
+  assert.equal(f.requests.length, 1);
+  f.move(1); await f.bot.scheduled();
+  f.move(3); await f.bot.scheduled();
+  assert.equal(f.requests.length, 2);
+  f.move(1); f.fail(null); await f.bot.scheduled();
+  assert.equal(f.requests.length, 3);
+  assert.equal(f.store.get('alerts').failures, 0);
+  assert.equal(f.store.get('alerts').retryAt, 0);
+});
+
+test('Cubit Retry-After timestamps and delays prevent early scheduled reads', async t => {
+  for (const retryAfter of ['1800', 'Mon, 14 Dec 2026 10:30:00 GMT']) {
+    let now = baseTime;
+    const f = fixture(t);
+    const requests = [];
+    const source = new Cubit('http://127.0.0.1', serviceKey, async () => {
+      requests.push(now);
+      return Response.json({}, {status: 429, headers: {'Retry-After': retryAfter}});
+    }, () => now);
+    const bot = new Bot(f.store, source, {send: async () => {}}, () => now);
+    await bot.update(msg('/daily 12:00'));
+    await bot.scheduled();
+    now += 29 * 60000;
+    await bot.scheduled();
+    assert.equal(requests.length, 1);
+    now += 60000;
+    await bot.scheduled();
+    assert.equal(requests.length, 2);
+  }
+});
+
+test('Telegram long poll accepts a shutdown abort signal', async () => {
+  const stop = new AbortController();
+  const telegram = new Telegram('123456:' + 'x'.repeat(24), async (_, {signal}) => {
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), {once: true}));
+  });
+  const pending = telegram.updates(0, stop.signal);
+  stop.abort();
+  await assert.rejects(pending, /Telegram request failed/);
+});

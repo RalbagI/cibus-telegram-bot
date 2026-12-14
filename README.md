@@ -13,7 +13,7 @@ A small, independent Telegram bot for an existing [Cubit](https://github.com/t0m
 
 [הוראות התקנה בעברית](docs/setup.he.md)
 
-You need Node.js 24+ (for native use), one dedicated Telegram bot token, and Cubit with an API token on the same host. The default source is `http://127.0.0.1:8080`. If Cubit runs in Docker, bind its API to `127.0.0.1:8080` on the host, not a publicly reachable port. Disable overlapping Telegram notifications in Cubit if you only want this bot to send alerts.
+You need Node.js 24+ and the util-linux `flock` command (for native use), one dedicated Telegram bot token, and Cubit with an API token on the same host. The default source is `http://127.0.0.1:8080`. If Cubit runs in Docker, bind its API to `127.0.0.1:8080` on the host, not a publicly reachable port. Disable overlapping Telegram notifications in Cubit if you only want this bot to send alerts.
 
 **Linux, native:**
 
@@ -33,7 +33,7 @@ docker compose run --rm bot doctor
 docker compose up -d
 ```
 
-Use the expiring pairing code printed during setup after starting the service. Repeat local setup to get another code if it expires before pairing. Stop the running service before rerunning setup or Docker doctor so the single-instance lock is free. Keep the state and key locations backed up separately. Use a persistent user session or arrange systemd lingering if needed on your host.
+Use the expiring pairing code printed during setup after starting the service. Repeat local setup to get another code if it expires before pairing. Stop the running service before rerunning setup or doctor. All supported entry points share one lock for the state directory; exit code 73 means another process holds it. Keep the state and key locations backed up separately. If the key is lost, restore the original backup rather than generating a new key for an existing database. Use a persistent user session or arrange systemd lingering if needed on your host.
 
 ## Telegram commands
 
@@ -45,7 +45,7 @@ Use the expiring pairing code printed during setup after starting the service. R
 | `/daily 12:00` | One daily balance message, Jerusalem time; `/daily off` to disable. |
 | `/help` | List commands. |
 
-The bot discards stale or malformed balances. If Cubit reports a signed-out session while alerts are enabled, the bot sends one notice and waits for the operator to restore the session locally. It never retries an uncertain Telegram send just to get an acknowledgment.
+The bot discards stale or malformed balances. If Cubit reports a signed-out session while alerts are enabled, the bot sends one notice and waits for the operator to restore the session locally. Repeated provider errors back off across restarts; automatic reads pause for at least 15 minutes on session expiration and honor a supplied rate-limit delay. The bot never retries an uncertain Telegram send just to get an acknowledgment.
 
 ## Development
 

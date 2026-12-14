@@ -107,23 +107,25 @@ export class Bot {
     const dailyDue = Boolean(settings.daily && slot.time >= settings.daily && state.dailyDate !== slot.date);
     if (settings.limit == null && !dailyDue) return;
     const gap = dailyDue ? 60000 : 15 * 60000;
-    if (state.checkDate === slot.date && (state.attemptAt ?? -Infinity) + gap > now) return;
+    if ((state.retryAt ?? 0) > now ||
+        (state.checkDate === slot.date && (state.attemptAt ?? -Infinity) + gap > now)) return;
     this.store.set('alerts', {...state, attemptAt: now, checkDate: slot.date});
     let balance;
     try { balance = await this.source.balance(); }
     catch (e) {
-      if (e?.kind !== 'sign-in') return;
-      const current = this.store.get('alerts') ?? {};
-      if (!current.signInNotified) {
-        this.store.set('alerts', {...current, signInNotified: true});
-        await this.telegram.send(cfg.owner, failure(e));
-      }
+      const failures = Math.min(4, (state.failures ?? 0) + 1);
+      const waitMinutes = e?.kind === 'sign-in' || e?.kind === 'token' ? 15 : [2, 4, 8, 15][failures - 1];
+      const notify = e?.kind === 'sign-in' && !state.signInNotified;
+      this.store.set('alerts', {...this.store.get('alerts'), failures,
+        retryAt: Math.max(now + waitMinutes * 60000, e?.retryAt ?? 0),
+        signInNotified: Boolean(state.signInNotified || notify)});
+      if (notify) await this.telegram.send(cfg.owner, failure(e));
       return;
     }
     const below = settings.limit == null ? null : balance.agorot < settings.limit;
     const lowDue = below === true && state.below !== true;
     // Record the delivery reservation before the send. Ambiguous sends never repeat.
-    this.store.set('alerts', {...this.store.get('alerts'), below, signInNotified: false,
+    this.store.set('alerts', {...this.store.get('alerts'), below, signInNotified: false, failures: 0, retryAt: 0,
       dailyDate: dailyDue ? slot.date : state.dailyDate ?? null});
     if (lowDue || dailyDue) {
       await this.telegram.send(cfg.owner, (lowDue ? 'יתרת סיבוס נמוכה מהסף שקבעת.\n' : '') + balanceText(balance));

@@ -5,7 +5,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends util-linux ca-c
     && touch /state/.init /keys/.init && chown node:node /state/.init /keys/.init
 WORKDIR /app
 COPY src ./src
+COPY scripts/run-locked.sh ./scripts/
 USER node
 ENV CIBUS_BOT_DATA=/state CIBUS_BOT_KEY=/keys/state.key
-ENTRYPOINT ["flock", "--nonblock", "/state/run.lock", "node", "src/cli.mjs"]
+ENTRYPOINT ["/bin/sh", "scripts/run-locked.sh"]
 CMD ["run"]
